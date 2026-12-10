@@ -39,10 +39,15 @@ for perm in ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIO
     adb(f'shell pm grant {P} android.permission.{perm}')
 adb('shell cmd location set-location-enabled true')
 geo(37.60, 126.90)  # 목적지에서 먼 곳
-adb(f'shell am start -n {P}/.MainActivity'); time.sleep(20)
+# 지도(인터넷 필요)가 뜰 때까지 최대 4번 앱 재실행 — 에뮬레이터 네트워크가 늦게 붙는 경우 대비
+mp = None
+for attempt in range(4):
+    adb(f'shell am force-stop {P}'); adb(f'shell am start -n {P}/.MainActivity'); time.sleep(20 + attempt * 10)
+    mp = next((b for t, b in nodes() if t.startswith('Zoom in Zoom out')), None)
+    if mp: break
+    print('지도 미표시, 재시도', attempt + 1, flush=True)
 
 # 지도 가운데를 탭해 목적지 지정
-mp = next((b for t, b in nodes() if t.startswith('Zoom in Zoom out')), None)
 check('앱 화면·지도 표시', bool(mp), str(mp))
 if not mp: adb('exec-out screencap -p > fail.png'); sys.exit(1)
 adb(f'shell input tap {(mp[0] + mp[2]) // 2} {(mp[1] + mp[3]) // 2}'); time.sleep(2)
