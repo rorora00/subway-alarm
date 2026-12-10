@@ -1,0 +1,87 @@
+"""에뮬레이터에서 '화면 꺼진 상태 알람'을 자동 확인하는 스모크 테스트"""
+import re, subprocess, sys, time, xml.etree.ElementTree as ET
+
+P = 'kr.rorora.subwayalarm'
+results = []
+
+def sh(cmd, check=False):
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    if check and r.returncode: print(r.stdout, r.stderr); sys.exit(1)
+    return r.stdout
+
+def adb(c): return sh('adb ' + c)
+
+def check(name, ok, detail=''):
+    results.append((name, ok)); print(('PASS ' if ok else 'FAIL ') + name, detail, flush=True)
+
+def nodes():
+    adb('shell uiautomator dump /sdcard/ui.xml'); adb('pull /sdcard/ui.xml ui.xml')
+    out = []
+    for n in ET.parse('ui.xml').iter('node'):
+        t = (n.get('text') or '') + (n.get('content-desc') or '')
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
+        out.append((t, (x1, y1, x2, y2)))
+    return out
+
+def find(label, tries=4):
+    for _ in range(tries):
+        for t, b in nodes():
+            if t.strip() == label and b[3] > b[1]: return b
+        adb('shell input swipe 540 1600 540 900 300'); time.sleep(1)
+    return None
+
+def tap(b): adb(f'shell input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1.5)
+
+def geo(lat, lng): adb(f'emu geo fix {lng} {lat}')
+
+adb(f'install -r subway-alarm.apk')
+for perm in ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS']:
+    adb(f'shell pm grant {P} android.permission.{perm}')
+adb('shell cmd location set-location-enabled true')
+geo(37.60, 126.90)  # 목적지에서 먼 곳
+adb(f'shell am start -n {P}/.MainActivity'); time.sleep(20)
+
+# 지도 가운데를 탭해 목적지 지정 (검색칸 아래 ~ '알림 반경' 위)
+s, r = find('검색'), find('알림 반경')
+check('앱 화면 표시', bool(s and r))
+if not (s and r): adb('exec-out screencap -p > fail.png'); sys.exit(1)
+adb(f'shell input tap 540 {(s[3] + r[1]) // 2}'); time.sleep(2)
+dest = next((t for t, _ in nodes() if t.startswith('지도 지점')), '')
+m = re.search(r'\(([\d.]+), ([\d.]+)\)', dest)
+check('지도 탭으로 목적지 지정', bool(m), dest)
+if not m: sys.exit(1)
+dlat, dlng = float(m.group(1)), float(m.group(2))
+
+tap(find('알림 시작')); time.sleep(5)
+svc = adb('shell dumpsys activity services ' + P)
+check('백그라운드 서비스 실행', 'AlarmService' in svc)
+check('추적 알림 표시', '하차 알람 추적 중' in adb('shell dumpsys notification --noredact'))
+
+# 화면 끄고 홈으로 → 백그라운드에서 목적지 도착
+adb('shell input keyevent KEYCODE_HOME'); adb('shell input keyevent KEYCODE_SLEEP'); time.sleep(10)
+check('화면 꺼짐 확인', 'mWakefulness=Asleep' in adb('shell dumpsys power') or 'Dozing' in adb('shell dumpsys power'))
+for k in range(5):  # 목적지 쪽으로 이동
+    geo(dlat + 0.01 * (4 - k) / 4, dlng); time.sleep(4)
+time.sleep(10)
+
+noti = adb('shell dumpsys notification --noredact')
+check('도착 알람 알림', '곧 도착합니다' in noti)
+vib = adb('shell dumpsys vibrator_manager')
+cur = [l.strip() for l in vib.splitlines() if 'urrentVibration' in l]
+check('진동 반복 중', any('null' not in l.lower() for l in cur) or 'ALARM' in vib.upper(), ' | '.join(cur)[:300])
+check('화면 켜짐(전체화면 알람)', 'mWakefulness=Awake' in adb('shell dumpsys power'))
+adb('exec-out screencap -p > alarm.png')
+
+off = find('진동 끄기', tries=1)
+if off: tap(off)
+else:  # 알림의 [진동 끄기] 대신 앱 열어서 끄기
+    adb(f'shell am start -n {P}/.MainActivity'); time.sleep(3); off = find('진동 끄기', tries=1); off and tap(off)
+time.sleep(3)
+noti = adb('shell dumpsys notification --noredact')
+check('진동 끄기 후 알림 해제', '곧 도착합니다' not in noti)
+check('진동 끄기 후 서비스 종료', 'AlarmService' not in adb('shell dumpsys activity services ' + P))
+adb('exec-out screencap -p > after_off.png')
+
+adb('logcat -d -s AndroidRuntime:E chromium:I > logcat.txt')
+print('\n'.join(('✅ ' if ok else '❌ ') + n for n, ok in results))
+sys.exit(0 if all(ok for _, ok in results) else 1)
