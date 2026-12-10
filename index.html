@@ -20,7 +20,7 @@
   input { flex: 1; min-width: 0; }
   button { cursor: pointer; font-weight: 600; }
   #results { list-style: none; margin: 0 0 8px; padding: 0; }
-  #results li { padding: 12px; background: #1f2937; border-bottom: 1px solid #374151; cursor: pointer; font-size: 14px; }
+  #results li, #rtList li { padding: 12px; background: #1f2937; border-bottom: 1px solid #374151; cursor: pointer; font-size: 14px; }
   #map { height: 45vh; border-radius: 12px; margin-bottom: 10px; }
   label { font-size: 14px; color: #9ca3af; display: block; margin-bottom: 4px; }
   .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
@@ -70,6 +70,23 @@
     <label for="timerMin">백업 타이머(분)</label>
     <input id="timerMin" type="number" min="1" max="600" inputmode="numeric" placeholder="미사용">
   </div>
+</div>
+
+<div class="status" id="rtBox">
+  <b>🚇 실시간 열차 (수도권)</b> — 지하에서도 동작<br>
+  <div class="row" style="margin-top:6px">
+    <select id="rtLine" style="flex:1">
+      <option value="">노선 선택</option>
+      <option>1호선</option><option>2호선</option><option>3호선</option><option>4호선</option><option>5호선</option>
+      <option>6호선</option><option>7호선</option><option>8호선</option><option>9호선</option>
+      <option>경의중앙선</option><option>공항철도</option><option>경춘선</option><option>수인분당선</option>
+      <option>신분당선</option><option>우이신설선</option><option>서해선</option><option>경강선</option>
+      <option>GTX-A</option><option>신림선</option>
+    </select>
+    <button id="rtFind">탑승 열차 찾기</button>
+  </div>
+  <ul id="rtList" style="list-style:none;margin:0;padding:0"></ul>
+  <span id="rtStatus" style="font-size:14px;color:#fbbf24"></span>
 </div>
 
 <div class="status">
@@ -248,6 +265,81 @@ function snapToRail(lat, lng, maxM) {
   return best;
 }
 
+// ---------- 실시간 열차 위치 (서울 열린데이터광장 → Cloudflare Worker 중계) ----------
+const RT_API = '';  // 배포한 Worker 주소 (예: https://subway-alarm-rt.xxx.workers.dev). 비어 있으면 기능 꺼짐
+const RT_STATE = { '0': '진입', '1': '도착', '2': '출발', '3': '전역 출발' };
+let myTrain = null, rtTimer = null, rtMiss = 0, lastFix = null;
+const stName = n => norm(String(n).replace(/종착$/, ''));
+
+async function fetchTrains(line) {
+  const r = await fetch(RT_API + '?line=' + encodeURIComponent(line));
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || '실시간 서버 오류');
+  return d.trains;
+}
+
+function getFix() {
+  if (lastFix) return Promise.resolve(lastFix);
+  return new Promise(res => navigator.geolocation
+    ? navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 8000, maximumAge: 60000 })
+    : res(null));
+}
+
+// 내 주변(2km) 역에 있는 열차만 후보로, 위치를 모르면 전체
+async function findTrains() {
+  const line = $('rtLine').value, list = $('rtList');
+  list.replaceChildren();
+  if (!RT_API) { $('rtStatus').textContent = '실시간 서버가 아직 설정되지 않았습니다.'; return; }
+  if (!line) { $('rtStatus').textContent = '노선을 먼저 고르세요.'; return; }
+  $('rtStatus').textContent = '열차 조회 중…';
+  try {
+    const [trains, fix] = await Promise.all([fetchTrains(line), getFix()]);
+    let cand = trains;
+    if (fix) {
+      const near = new Set(STATIONS.filter(st => haversine(fix.lat, fix.lng, st[1], st[2]) < 2000).map(st => norm(st[0])));
+      const f = trains.filter(t => near.has(stName(t.st)));
+      if (f.length) cand = f;
+    }
+    if (!cand.length) { $('rtStatus').textContent = '운행 중인 열차가 없습니다.'; return; }
+    $('rtStatus').textContent = '탑승한 열차를 고르세요 (행선지 확인)';
+    for (const t of cand) {
+      const li = document.createElement('li');
+      li.textContent = `${label(stName(t.to))} 방면 · 지금 ${label(stName(t.st))} ${RT_STATE[t.s] || ''} · ${t.no}열차`;
+      li.onclick = () => { myTrain = { line, no: t.no }; list.replaceChildren(); showTrain(t); startTrainPoll(); };
+      list.append(li);
+    }
+  } catch (e) {
+    $('rtStatus').textContent = '조회 실패: ' + e.message;
+  }
+}
+$('rtFind').onclick = findTrains;
+
+function showTrain(t) {
+  $('rtStatus').textContent = `내 열차 ${t.no}: ${label(stName(t.st))} ${RT_STATE[t.s] || ''} (${String(t.at).slice(11, 16)})`;
+}
+
+// 추적 중이고 열차를 골랐을 때만 20초마다 조회
+function startTrainPoll() {
+  if (!myTrain || watchId === null || rtTimer) return;
+  rtMiss = 0;
+  pollTrain();
+  rtTimer = setInterval(pollTrain, 20000);
+}
+
+async function pollTrain() {
+  if (!myTrain || !dest) return;
+  try {
+    const t = (await fetchTrains(myTrain.line)).find(x => x.no === myTrain.no);
+    if (!t) { if (++rtMiss >= 3) $('rtStatus').textContent = '내 열차 정보가 사라졌습니다 (운행 종료?). GPS·타이머로 계속 감시합니다.'; return; }
+    rtMiss = 0;
+    showTrain(t);
+    // API는 '다음에 도착할 역' 기준: 현재역=목적지 & 상태 3(전역 출발) = 목적지 직전 역을 막 출발함. 0진입·1도착도 알람
+    if (stName(t.st) === norm(dest.name) && ['3', '0', '1'].includes(t.s)) triggerAlarm();
+  } catch {
+    $('rtStatus').textContent = '실시간 조회 실패 (통신 확인) — GPS·타이머로 계속 감시합니다.';
+  }
+}
+
 // ---------- 추적 ----------
 async function requestWake() {
   try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch { /* 미지원 */ }
@@ -275,6 +367,7 @@ function start() {
   }
   tickTimer = setInterval(updateTimer, 1000);
   updateTimer();
+  startTrainPoll();
 
   $('msg').textContent = '추적 중…';
   $('startBtn').style.display = 'none';
@@ -285,8 +378,8 @@ function stopTracking() {
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  clearTimeout(backupTimer); clearInterval(tickTimer);
-  backupTimer = null; backupEnd = 0;
+  clearTimeout(backupTimer); clearInterval(tickTimer); clearInterval(rtTimer);
+  backupTimer = null; backupEnd = 0; rtTimer = null;
   $('timerLeft').textContent = '-';
   $('msg').textContent = '중지됨';
   $('startBtn').style.display = 'block';
@@ -301,6 +394,7 @@ function updateTimer() {
 
 function onPos(p) {
   let { latitude: lat, longitude: lng, accuracy } = p.coords;
+  lastFix = { lat, lng };
   // 역 목적지면 GPS 위치를 가장 가까운 선로 위로 보정
   const sn = dest.rail ? snapToRail(lat, lng, Math.max(200, Math.min(accuracy, 800))) : null;
   if (sn) { lat = sn.lat; lng = sn.lng; }
