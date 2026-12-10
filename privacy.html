@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>하차 알람 · 개인정보 처리 안내</title>
+<style>
+  body { margin: 0; padding: 16px 16px 40px; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+         background: #111827; color: #e5e7eb; line-height: 1.7; font-size: 15px; max-width: 720px; }
+  h1 { font-size: 20px; } h2 { font-size: 16px; margin-top: 24px; color: #93c5fd; }
+  a { color: #60a5fa; } ul { padding-left: 20px; } small { color: #9ca3af; }
+</style>
+</head>
+<body>
+<p><a href="./">← 하차 알람으로 돌아가기</a></p>
+<h1>개인정보 처리 안내</h1>
+<p>하차 알람은 회원가입이나 로그인 없이 쓰는 앱입니다. 광고와 사용 통계 도구도 넣지 않았습니다.</p>
+
+<h2>위치 정보</h2>
+<ul>
+  <li>현재 위치는 목적지까지 남은 거리를 계산하는 데에만 씁니다.</li>
+  <li>계산은 모두 휴대폰 안에서 하고, 위치를 저장하거나 서버로 보내지 않습니다.</li>
+  <li>[알림 시작]을 누른 뒤부터 알람이 끝나거나 [중지]를 누를 때까지만 위치를 확인합니다.</li>
+  <li>안드로이드 앱은 화면이 꺼져 있어도 위치를 확인합니다. 이때 상단에 "하차 알람 추적 중" 알림이 항상 떠 있으며, 알림의 [중지]로 언제든 멈출 수 있습니다.</li>
+</ul>
+
+<h2>휴대폰에 저장하는 것</h2>
+<ul>
+  <li>마지막으로 고른 목적지와 알림 반경을 다음에 다시 쓰려고 브라우저 저장공간에 남깁니다.</li>
+  <li>브라우저의 사이트 데이터를 지우면 함께 지워집니다.</li>
+</ul>
+
+<h2>외부로 나가는 요청</h2>
+<ul>
+  <li><b>지도 그림</b>: 오픈스트리트맵 서버에서 받아옵니다. 일반 웹 접속처럼 접속 주소(IP)가 전달됩니다.</li>
+  <li><b>장소 검색</b>: 내장된 역 목록에 없는 이름을 [검색]으로 찾을 때만 검색어를 오픈스트리트맵 검색 서비스(Nominatim)로 보냅니다.</li>
+  <li><b>실시간 열차</b>: 이 기능을 쓸 때 고른 노선 이름만 중계 서버를 거쳐 서울 열린데이터광장으로 보냅니다. 위치는 보내지 않습니다.</li>
+</ul>
+
+<h2>데이터 출처</h2>
+<ul>
+  <li>역 목록·선로·지도: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자, ODbL 라이선스</li>
+  <li>실시간 열차 위치: 서울특별시 <a href="https://data.seoul.go.kr">서울 열린데이터광장</a></li>
+  <li>지도 표시: <a href="https://leafletjs.com">Leaflet</a></li>
+</ul>
+
+<h2>문의</h2>
+<p><a href="https://github.com/rorora00/subway-alarm/issues">GitHub 이슈</a>에 남겨 주세요.</p>
+<p><small>시행일: 2026년 12월 11일</small></p>
+</body>
+</html>

@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#111827">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>하차 알람</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -72,7 +75,7 @@
   </div>
 </div>
 
-<div class="status" id="rtBox">
+<div class="status" id="rtBox" hidden>
   <b>🚇 실시간 열차 (수도권)</b> — 지하에서도 동작<br>
   <div class="row" style="margin-top:6px">
     <select id="rtLine" style="flex:1">
@@ -102,8 +105,12 @@
 <button id="startBtn" class="big">알림 시작</button>
 <button id="stopBtn" class="big">중지</button>
 
-<p class="note">화면을 켜둔 채 사용하세요. 지하 구간은 GPS가 약하니 백업 타이머도 함께 설정하세요.<br>
-아이폰은 웹에서 진동을 지원하지 않아 소리로 알립니다(무음 모드 해제 필요).</p>
+<p class="note" id="apkLink" hidden><a href="https://github.com/rorora00/subway-alarm/releases/latest/download/subway-alarm.apk" style="color:#34d399;font-weight:700">📲 안드로이드 앱 받기 (화면 꺼져도 동작)</a></p>
+<p class="note" id="screenNote">화면을 켜둔 채 사용하세요. 지하 구간은 GPS가 약하니 백업 타이머도 함께 설정하세요.<br>
+아이폰은 웹에서 진동을 지원하지 않아 소리로 알립니다(무음 모드 해제 필요).<br>
+홈 화면에 추가하면 앱처럼 설치되고, 통신이 없어도 열립니다.</p>
+<p class="note">데이터: © <a href="https://www.openstreetmap.org/copyright" style="color:#60a5fa">OpenStreetMap</a> 기여자(ODbL) · 서울 열린데이터광장<br>
+<a href="privacy.html" style="color:#60a5fa">개인정보 처리 안내</a> · 위치는 휴대폰 안에서만 처리하며 서버로 보내지 않습니다.</p>
 
 <div id="alarm">
   <h2>곧 도착합니다!</h2>
@@ -348,23 +355,27 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && watchId !== null) requestWake();
 });
 
+// 안드로이드 앱 안에서 실행 중이면 위치 추적·진동·타이머를 네이티브 백그라운드 서비스가 맡음 (화면 꺼져도 동작)
+const NATIVE = window.Android || null;
+
 function start() {
   if (!dest) { $('msg').textContent = '먼저 목적지를 설정하세요.'; return; }
-  if (!('geolocation' in navigator)) { $('msg').textContent = '이 브라우저는 위치 기능을 지원하지 않습니다.'; return; }
+  const min = Number($('timerMin').value) || 0;
 
-  // iOS 자동재생 제한 해제: 사용자 탭 시점에 오디오 준비
-  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-  audioCtx.resume();
-
-  watchId = navigator.geolocation.watchPosition(onPos, onErr,
-    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
-  requestWake();
-
-  const min = Number($('timerMin').value);
-  if (min > 0) {
-    backupEnd = Date.now() + min * 60000;
-    backupTimer = setTimeout(() => triggerAlarm(), min * 60000);
+  if (NATIVE) {
+    NATIVE.start(dest.lat, dest.lng, radius(), min, dest.name);
+    watchId = 'native';
+  } else {
+    if (!('geolocation' in navigator)) { $('msg').textContent = '이 브라우저는 위치 기능을 지원하지 않습니다.'; return; }
+    // iOS 자동재생 제한 해제: 사용자 탭 시점에 오디오 준비
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume();
+    watchId = navigator.geolocation.watchPosition(onPos, onErr,
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    requestWake();
+    if (min > 0) backupTimer = setTimeout(() => triggerAlarm(), min * 60000);
   }
+  if (min > 0) backupEnd = Date.now() + min * 60000;  // 표시용 (네이티브는 자체 정시 알람)
   tickTimer = setInterval(updateTimer, 1000);
   updateTimer();
   startTrainPoll();
@@ -374,8 +385,10 @@ function start() {
   $('stopBtn').style.display = 'block';
 }
 
-function stopTracking() {
-  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+// keepNative: 알람이 울리는 중엔 네이티브 서비스를 끄지 않고 화면 쪽 추적만 정리
+function stopTracking(keepNative = false) {
+  if (watchId === 'native') { if (!keepNative) NATIVE.stop(); }
+  else if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   clearTimeout(backupTimer); clearInterval(tickTimer); clearInterval(rtTimer);
@@ -442,9 +455,10 @@ function ring() {
 
 function triggerAlarm() {
   if (alarmTimer) return;           // 중복 방지
-  stopTracking();                   // 알람 뜨면 추적 종료 (재알람 방지)
+  stopTracking(true);               // 알람 뜨면 추적 종료 (재알람 방지)
   $('alarmDest').textContent = dest ? dest.name : '';
   $('alarm').style.display = 'flex';
+  if (NATIVE) { NATIVE.trigger(); alarmTimer = 'native'; return; }  // 진동·소리는 네이티브가 반복
   requestWake();                    // 알람 중 화면 유지
   ring();
   alarmTimer = setInterval(ring, 3000);
@@ -452,18 +466,39 @@ function triggerAlarm() {
 
 function alarmOff() {
   clearInterval(alarmTimer); alarmTimer = null;
-  if (navigator.vibrate) navigator.vibrate(0);
+  if (NATIVE) NATIVE.alarmOff();
+  else if (navigator.vibrate) navigator.vibrate(0);
   $('alarm').style.display = 'none';
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $('msg').textContent = '알람 종료';
 }
 
 $('startBtn').onclick = start;
-$('stopBtn').onclick = stopTracking;
+$('stopBtn').onclick = () => stopTracking();
 $('offBtn').onclick = alarmOff;
 
 if (!window.isSecureContext) $('secureWarn').hidden = false;
+if (RT_API) $('rtBox').hidden = false;  // 실시간 서버 설정 전에는 숨김
+if (!NATIVE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 load();
+
+if (NATIVE) {
+  // 네이티브 서비스 → 화면 메시지
+  window.onNative = m => {
+    if (m.type === 'pos') onPos({ coords: { latitude: m.lat, longitude: m.lng, accuracy: m.acc } });
+    else if (m.type === 'alarm') triggerAlarm();
+    else if (m.type === 'off') { alarmTimer = null; $('alarm').style.display = 'none'; $('msg').textContent = '알람 종료'; }
+    else if (m.type === 'stopped') stopTracking(true);
+    else if (m.type === 'error') { stopTracking(true); $('msg').textContent = m.msg; }
+  };
+  // 앱을 다시 열었을 때 서비스 상태 복원
+  const st = JSON.parse(NATIVE.state());
+  if (st.alarming) triggerAlarm();
+  else if (st.running) { watchId = 'native'; $('msg').textContent = '추적 중…'; $('startBtn').style.display = 'none'; $('stopBtn').style.display = 'block'; }
+  $('screenNote').textContent = '앱을 닫거나 화면을 꺼도 알람이 동작합니다. 상단 알림이 떠 있는 동안 추적 중입니다. 지하 구간은 백업 타이머도 함께 설정하세요.';
+} else if (/Android/i.test(navigator.userAgent)) {
+  $('apkLink').hidden = false;
+}
 </script>
 </body>
 </html>
