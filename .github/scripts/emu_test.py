@@ -24,10 +24,10 @@ def nodes():
     return out
 
 def find(label, tries=4):
-    for _ in range(tries):
+    for k in range(tries):
         for t, b in nodes():
             if t.strip() == label and b[3] > b[1]: return b
-        adb('shell input swipe 540 1600 540 900 300'); time.sleep(1)
+        if k < tries - 1: adb('shell input swipe 540 1600 540 900 300'); time.sleep(1)
     return None
 
 def tap(b): adb(f'shell input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1.5)
@@ -41,11 +41,11 @@ adb('shell cmd location set-location-enabled true')
 geo(37.60, 126.90)  # 목적지에서 먼 곳
 adb(f'shell am start -n {P}/.MainActivity'); time.sleep(20)
 
-# 지도 가운데를 탭해 목적지 지정 (검색칸 아래 ~ '알림 반경' 위)
-s, r = find('검색'), find('알림 반경')
-check('앱 화면 표시', bool(s and r))
-if not (s and r): adb('exec-out screencap -p > fail.png'); sys.exit(1)
-adb(f'shell input tap 540 {(s[3] + r[1]) // 2}'); time.sleep(2)
+# 지도 가운데를 탭해 목적지 지정
+mp = next((b for t, b in nodes() if t.startswith('Zoom in Zoom out')), None)
+check('앱 화면·지도 표시', bool(mp), str(mp))
+if not mp: adb('exec-out screencap -p > fail.png'); sys.exit(1)
+adb(f'shell input tap {(mp[0] + mp[2]) // 2} {(mp[1] + mp[3]) // 2}'); time.sleep(2)
 dest = next((t for t, _ in nodes() if t.startswith('지도 지점')), '')
 m = re.search(r'\(([\d.]+), ([\d.]+)\)', dest)
 check('지도 탭으로 목적지 지정', bool(m), dest)
