@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>하차 알람</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+         background: #111827; color: #f3f4f6; padding: 12px; padding-bottom: 40px; }
+  h1 { font-size: 20px; margin: 4px 0 10px; }
+  .warn { background: #7c2d12; padding: 10px; border-radius: 8px; margin-bottom: 10px; font-size: 14px; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; }
+  input, select, button { font-size: 16px; border-radius: 10px; border: 1px solid #374151;
+         background: #1f2937; color: #f3f4f6; padding: 12px; }
+  input { flex: 1; min-width: 0; }
+  button { cursor: pointer; font-weight: 600; }
+  #results { list-style: none; margin: 0 0 8px; padding: 0; }
+  #results li { padding: 12px; background: #1f2937; border-bottom: 1px solid #374151; cursor: pointer; font-size: 14px; }
+  #map { height: 45vh; border-radius: 12px; margin-bottom: 10px; }
+  label { font-size: 14px; color: #9ca3af; display: block; margin-bottom: 4px; }
+  .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .settings select, .settings input { width: 100%; }
+  .status { background: #1f2937; border-radius: 12px; padding: 12px; margin-bottom: 10px; font-size: 15px; line-height: 1.7; }
+  .status b { color: #60a5fa; }
+  #dist { font-size: 28px; font-weight: 700; color: #34d399; }
+  #accWarn { color: #fbbf24; font-size: 13px; }
+  .big { width: 100%; padding: 18px; font-size: 20px; border: none; }
+  #startBtn { background: #2563eb; }
+  #stopBtn { background: #4b5563; display: none; }
+  .note { font-size: 13px; color: #9ca3af; margin-top: 12px; line-height: 1.5; }
+  #alarm { position: fixed; inset: 0; z-index: 9999; display: none; flex-direction: column;
+           align-items: center; justify-content: center; background: #dc2626; text-align: center;
+           padding: 24px; animation: blink 1s infinite; }
+  #alarm h2 { font-size: 34px; margin: 0 0 12px; }
+  #alarm p { font-size: 22px; margin: 0 0 40px; }
+  #offBtn { width: 90%; padding: 36px; font-size: 30px; background: #fff; color: #dc2626; border: none; border-radius: 20px; }
+  @keyframes blink { 50% { background: #7f1d1d; } }
+</style>
+</head>
+<body>
+<h1>🚇 하차 알람</h1>
+<div id="secureWarn" class="warn" hidden>위치 기능은 https 주소에서만 동작합니다.</div>
+
+<div class="row">
+  <input id="q" type="search" placeholder="목적지 검색 (예: 강남역)" enterkeyhint="search">
+  <button id="searchBtn">검색</button>
+</div>
+<ul id="results"></ul>
+
+<div id="map"></div>
+
+<div class="settings">
+  <div>
+    <label for="radius">알림 반경</label>
+    <select id="radius">
+      <option value="300">300m</option>
+      <option value="500">500m</option>
+      <option value="800" selected>800m</option>
+      <option value="1000">1km</option>
+      <option value="1500">1.5km</option>
+      <option value="2000">2km</option>
+    </select>
+  </div>
+  <div>
+    <label for="timerMin">백업 타이머(분)</label>
+    <input id="timerMin" type="number" min="1" max="600" inputmode="numeric" placeholder="미사용">
+  </div>
+</div>
+
+<div class="status">
+  목적지: <b id="destName">지도를 탭하거나 검색하세요</b><br>
+  남은 거리: <span id="dist">-</span><br>
+  GPS 정확도: <span id="acc">-</span> <span id="accWarn"></span><br>
+  마지막 갱신: <span id="updated">-</span><br>
+  백업 타이머: <span id="timerLeft">-</span><br>
+  <span id="msg"></span>
+</div>
+
+<button id="startBtn" class="big">알림 시작</button>
+<button id="stopBtn" class="big">중지</button>
+
+<p class="note">화면을 켜둔 채 사용하세요. 지하 구간은 GPS가 약하니 백업 타이머도 함께 설정하세요.<br>
+아이폰은 웹에서 진동을 지원하지 않아 소리로 알립니다(무음 모드 해제 필요).</p>
+
+<div id="alarm">
+  <h2>곧 도착합니다!</h2>
+  <p id="alarmDest"></p>
+  <button id="offBtn">진동 끄기</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const STORE = 'subwayAlarm';
+
+let dest = null;          // {lat, lng, name}
+let watchId = null, wakeLock = null, audioCtx = null;
+let alarmTimer = null, backupTimer = null, backupEnd = 0, tickTimer = null;
+let myMarker = null, destMarker = null, destCircle = null, centered = false;
+
+// ---------- 지도 ----------
+// 통신 불가로 Leaflet 로드 실패해도 알람 기능은 동작하도록 지도는 선택 사항
+const map = window.L ? L.map('map').setView([37.5665, 126.978], 12) : null;
+if (map) L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '© OpenStreetMap'
+}).addTo(map);
+else $('map').textContent = '지도를 불러오지 못했습니다 (오프라인). 저장된 목적지로 알람은 동작합니다.';
+if (map) map.on('click', e => setDest(e.latlng.lat, e.latlng.lng, `지도 지점 (${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)})`));
+
+function radius() { return Number($('radius').value); }
+
+function setDest(lat, lng, name) {
+  dest = { lat, lng, name };
+  $('destName').textContent = name;
+  if (!map) { save(); return; }
+  if (destMarker) { destMarker.setLatLng([lat, lng]); destCircle.setLatLng([lat, lng]); }
+  else {
+    destMarker = L.marker([lat, lng]).addTo(map);
+    destCircle = L.circle([lat, lng], { radius: radius(), color: '#ef4444' }).addTo(map);
+  }
+  destCircle.setRadius(radius());
+  save();
+}
+
+function save() {
+  localStorage.setItem(STORE, JSON.stringify({ dest, radius: radius() }));
+}
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE));
+    if (!s) return;
+    if (s.radius) $('radius').value = String(s.radius);
+    if (s.dest && isFinite(s.dest.lat) && isFinite(s.dest.lng)) {
+      setDest(s.dest.lat, s.dest.lng, String(s.dest.name || '저장된 목적지'));
+      if (map) map.setView([s.dest.lat, s.dest.lng], 14);
+    }
+  } catch { /* 손상된 저장값 무시 */ }
+}
+
+$('radius').addEventListener('change', () => { if (destCircle) destCircle.setRadius(radius()); save(); });
+
+// ---------- 검색 (Nominatim) ----------
+let searchSeq = 0;
+async function search() {
+  const seq = ++searchSeq;  // 늦게 도착한 이전 검색 결과 무시
+  const q = $('q').value.trim();
+  const list = $('results');
+  list.replaceChildren();
+  if (!q) return;
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&countrycodes=kr&limit=5&q=' + encodeURIComponent(q));
+    const items = await r.json();
+    if (seq !== searchSeq) return;
+    if (!items.length) { const li = document.createElement('li'); li.textContent = '검색 결과가 없습니다'; list.append(li); return; }
+    for (const it of items) {
+      const li = document.createElement('li');
+      li.textContent = it.display_name;
+      li.onclick = () => {
+        const lat = Number(it.lat), lng = Number(it.lon);
+        setDest(lat, lng, it.display_name.split(',')[0]);
+        if (map) map.setView([lat, lng], 15);
+        list.replaceChildren();
+      };
+      list.append(li);
+    }
+  } catch {
+    const li = document.createElement('li'); li.textContent = '검색 실패 (네트워크 확인)'; list.append(li);
+  }
+}
+$('searchBtn').onclick = search;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+
+// ---------- 거리 ----------
+function haversine(lat1, lng1, lat2, lng2) {
+  const R = 6371000, toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const fmt = m => m >= 1000 ? (m / 1000).toFixed(2) + 'km' : Math.round(m) + 'm';
+
+// ---------- 추적 ----------
+async function requestWake() {
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch { /* 미지원 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && watchId !== null) requestWake();
+});
+
+function start() {
+  if (!dest) { $('msg').textContent = '먼저 목적지를 설정하세요.'; return; }
+  if (!('geolocation' in navigator)) { $('msg').textContent = '이 브라우저는 위치 기능을 지원하지 않습니다.'; return; }
+
+  // iOS 자동재생 제한 해제: 사용자 탭 시점에 오디오 준비
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  audioCtx.resume();
+
+  watchId = navigator.geolocation.watchPosition(onPos, onErr,
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  requestWake();
+
+  const min = Number($('timerMin').value);
+  if (min > 0) {
+    backupEnd = Date.now() + min * 60000;
+    backupTimer = setTimeout(() => triggerAlarm(), min * 60000);
+  }
+  tickTimer = setInterval(updateTimer, 1000);
+  updateTimer();
+
+  $('msg').textContent = '추적 중…';
+  $('startBtn').style.display = 'none';
+  $('stopBtn').style.display = 'block';
+}
+
+function stopTracking() {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  clearTimeout(backupTimer); clearInterval(tickTimer);
+  backupTimer = null; backupEnd = 0;
+  $('timerLeft').textContent = '-';
+  $('msg').textContent = '중지됨';
+  $('startBtn').style.display = 'block';
+  $('stopBtn').style.display = 'none';
+}
+
+function updateTimer() {
+  if (!backupEnd) { $('timerLeft').textContent = '미사용'; return; }
+  const s = Math.max(0, Math.round((backupEnd - Date.now()) / 1000));
+  $('timerLeft').textContent = `${Math.floor(s / 60)}분 ${s % 60}초`;
+}
+
+function onPos(p) {
+  const { latitude: lat, longitude: lng, accuracy } = p.coords;
+  if (!map) {}
+  else if (myMarker) myMarker.setLatLng([lat, lng]);
+  else myMarker = L.circleMarker([lat, lng], { radius: 8, color: '#fff', fillColor: '#3b82f6', fillOpacity: 1 }).addTo(map);
+  if (map && !centered) { map.setView([lat, lng], 14); centered = true; }
+
+  const d = haversine(lat, lng, dest.lat, dest.lng);
+  $('dist').textContent = fmt(d);
+  $('acc').textContent = '±' + Math.round(accuracy) + 'm';
+  $('accWarn').textContent = accuracy > radius() ? '(정확도 낮음 — 백업 타이머 권장)' : '';
+  $('updated').textContent = new Date().toLocaleTimeString('ko-KR');
+  $('msg').textContent = '추적 중…';
+
+  if (d <= radius()) triggerAlarm();
+}
+
+function onErr(e) {
+  if (e.code === e.PERMISSION_DENIED) {
+    stopTracking();
+    $('msg').textContent = '위치 권한이 거부되었습니다. 브라우저 설정에서 위치 권한을 허용하세요.';
+  } else {
+    $('msg').textContent = '위치 수신 지연 중… (지하 구간일 수 있음)';
+  }
+}
+
+// ---------- 알람 ----------
+function beep() {
+  if (!audioCtx) return;
+  for (let i = 0; i < 3; i++) {
+    const t = audioCtx.currentTime + i * 0.5;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.value = 880; g.gain.value = 0.3;
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t); o.stop(t + 0.4);
+  }
+}
+
+function ring() {
+  if (navigator.vibrate) navigator.vibrate([800, 300, 800, 300, 800]);
+  beep();
+}
+
+function triggerAlarm() {
+  if (alarmTimer) return;           // 중복 방지
+  stopTracking();                   // 알람 뜨면 추적 종료 (재알람 방지)
+  $('alarmDest').textContent = dest ? dest.name : '';
+  $('alarm').style.display = 'flex';
+  requestWake();                    // 알람 중 화면 유지
+  ring();
+  alarmTimer = setInterval(ring, 3000);
+}
+
+function alarmOff() {
+  clearInterval(alarmTimer); alarmTimer = null;
+  if (navigator.vibrate) navigator.vibrate(0);
+  $('alarm').style.display = 'none';
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('msg').textContent = '알람 종료';
+}
+
+$('startBtn').onclick = start;
+$('stopBtn').onclick = stopTracking;
+$('offBtn').onclick = alarmOff;
+
+if (!window.isSecureContext) $('secureWarn').hidden = false;
+load();
+</script>
+</body>
+</html>
