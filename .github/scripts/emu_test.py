@@ -18,7 +18,7 @@ def nodes():
     adb('shell uiautomator dump /sdcard/ui.xml'); adb('pull /sdcard/ui.xml ui.xml')
     out = []
     for n in ET.parse('ui.xml').iter('node'):
-        t = (n.get('text') or '') + (n.get('content-desc') or '')
+        t = n.get('text') or n.get('content-desc') or ''
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
         out.append((t, (x1, y1, x2, y2)))
     return out
