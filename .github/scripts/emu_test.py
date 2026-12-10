@@ -35,6 +35,10 @@ def tap(b): adb(f'shell input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.slee
 def geo(lat, lng): adb(f'emu geo fix {lng} {lat}')
 
 adb(f'install -r subway-alarm.apk')
+for k in range(24):  # 에뮬레이터 인터넷 연결 대기 (최대 2분) — 지도 라이브러리 로드에 필요
+    if '200' in adb('shell "curl -s -o /dev/null -w %{http_code} https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"') or ' 0% packet loss' in adb('shell ping -c1 -W3 unpkg.com'):
+        print('인터넷 연결됨', k, flush=True); break
+    time.sleep(5)
 for perm in ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS']:
     adb(f'shell pm grant {P} android.permission.{perm}')
 adb('shell cmd location set-location-enabled true')
