@@ -72,15 +72,20 @@ time.sleep(10)
 noti = adb('shell dumpsys notification --noredact')
 check('도착 알람 알림', '곧 도착합니다' in noti)
 vib = adb('shell dumpsys vibrator_manager')
-cur = [l.strip() for l in vib.splitlines() if 'urrentVibration' in l]
-check('진동 반복 중', any('null' not in l.lower() for l in cur) or 'ALARM' in vib.upper(), ' | '.join(cur)[:300])
+i = vib.find('mCurrentVibration')
+blk = vib[i:i + 600] if i >= 0 else ''
+print('--- vibrator ---\n' + blk, flush=True)
+check('진동 반복 중', 'ALARM' in blk.upper() and 'null' not in blk[:40].lower())
+print('FSI appop:', adb(f'shell appops get {P} USE_FULL_SCREEN_INTENT').strip(), flush=True)
 check('화면 켜짐(전체화면 알람)', 'mWakefulness=Awake' in adb('shell dumpsys power'))
 adb('exec-out screencap -p > alarm.png')
 
 off = find('진동 끄기', tries=1)
+if not off:  # 화면이 잠겨 있으면 잠금 풀고 앱에서 끄기
+    adb('shell input keyevent KEYCODE_WAKEUP'); adb('shell wm dismiss-keyguard'); time.sleep(2)
+    adb(f'shell am start -n {P}/.MainActivity'); time.sleep(4); off = find('진동 끄기', tries=1)
+check('알람 화면의 [진동 끄기] 버튼', bool(off))
 if off: tap(off)
-else:  # 알림의 [진동 끄기] 대신 앱 열어서 끄기
-    adb(f'shell am start -n {P}/.MainActivity'); time.sleep(3); off = find('진동 끄기', tries=1); off and tap(off)
 time.sleep(3)
 noti = adb('shell dumpsys notification --noredact')
 check('진동 끄기 후 알림 해제', '곧 도착합니다' not in noti)

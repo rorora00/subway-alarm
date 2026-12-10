@@ -66,6 +66,7 @@ class AlarmService : Service(), LocationListener {
     private var vibrator: Vibrator? = null
     private var ringtone: Ringtone? = null
     private var wake: PowerManager.WakeLock? = null
+    private var screenWake: PowerManager.WakeLock? = null
     private var lastNotify = 0L
 
     private val alarmAttrs: AudioAttributes = AudioAttributes.Builder()
@@ -180,9 +181,13 @@ class AlarmService : Service(), LocationListener {
             play()
         }
 
-        wake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subwayalarm:ring")
+        val pm = getSystemService(PowerManager::class.java)
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subwayalarm:ring")
             .apply { acquire(30 * 60 * 1000L) }  // 최대 30분 울림
+        // 꺼진 화면을 직접 켬 (전체화면 알람이 막힌 기기 대비)
+        @Suppress("DEPRECATION")
+        screenWake = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "subwayalarm:screen")
+            .apply { acquire(60 * 1000L) }
 
         send(JSONObject().put("type", "alarm"))
     }
@@ -196,6 +201,7 @@ class AlarmService : Service(), LocationListener {
         vibrator?.cancel(); vibrator = null
         ringtone?.stop(); ringtone = null
         wake?.let { if (it.isHeld) it.release() }; wake = null
+        screenWake?.let { if (it.isHeld) it.release() }; screenWake = null
     }
 
     private fun stopAll() {
