@@ -106,6 +106,9 @@
 <button id="stopBtn" class="big">중지</button>
 
 <p class="note" id="apkLink" hidden><a href="https://github.com/rorora00/subway-alarm/releases/latest/download/subway-alarm.apk" style="color:#34d399;font-weight:700">📲 안드로이드 앱 받기 (화면 꺼져도 동작)</a></p>
+<p class="note" id="fsiNote" hidden>잠금화면 위에 큰 알람 화면을 띄우려면 권한이 필요합니다.
+<button id="fsiBtn" style="padding:8px 12px;font-size:14px;margin-top:6px">전체 화면 알림 허용하기</button><br>
+허용하지 않아도 알림창의 [진동 끄기]로 끌 수 있습니다.</p>
 <p class="note" id="screenNote">화면을 켜둔 채 사용하세요. 지하 구간은 GPS가 약하니 백업 타이머도 함께 설정하세요.<br>
 아이폰은 웹에서 진동을 지원하지 않아 소리로 알립니다(무음 모드 해제 필요).<br>
 홈 화면에 추가하면 앱처럼 설치되고, 통신이 없어도 열립니다.</p>
@@ -495,6 +498,10 @@ if (NATIVE) {
   const st = JSON.parse(NATIVE.state());
   if (st.alarming) triggerAlarm();
   else if (st.running) { watchId = 'native'; $('msg').textContent = '추적 중…'; $('startBtn').style.display = 'none'; $('stopBtn').style.display = 'block'; }
+  const fsi = () => { $('fsiNote').hidden = !!NATIVE.fullScreenAllowed(); };
+  $('fsiBtn').onclick = () => NATIVE.openFullScreenSettings();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fsi(); });
+  fsi();
   $('screenNote').textContent = '앱을 닫거나 화면을 꺼도 알람이 동작합니다. 상단 알림이 떠 있는 동안 추적 중입니다. 지하 구간은 백업 타이머도 함께 설정하세요.';
 } else if (/Android/i.test(navigator.userAgent)) {
   $('apkLink').hidden = false;

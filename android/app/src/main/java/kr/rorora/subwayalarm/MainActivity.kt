@@ -2,10 +2,13 @@ package kr.rorora.subwayalarm
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -119,6 +122,17 @@ class MainActivity : Activity() {
         @JavascriptInterface fun stop() = runOnUiThread { service(AlarmService.ACTION_STOP) }
         @JavascriptInterface fun trigger() = runOnUiThread { service(AlarmService.ACTION_TRIGGER) }
         @JavascriptInterface fun alarmOff() = runOnUiThread { service(AlarmService.ACTION_OFF) }
+
+        /** 안드로이드 14+: 잠금화면 위 전체화면 알람 권한 (직접 설치한 앱은 기본 꺼짐) */
+        @JavascriptInterface
+        fun fullScreenAllowed(): Boolean =
+            Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+        @JavascriptInterface
+        fun openFullScreenSettings() = runOnUiThread {
+            if (Build.VERSION.SDK_INT >= 34)
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+        }
 
         @JavascriptInterface
         fun state(): String = JSONObject()
